@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from jobflow import Response, job
+from pymatgen.analysis.magnetism import CollinearMagneticStructureAnalyzer
 from pymatgen.symmetry.analyzer import SpacegroupAnalyzer
 
 from atomate2 import SETTINGS
@@ -33,8 +34,19 @@ def structure_to_primitive(
     -------
     .Structure
     """
+    magnetic = any(structure.site_properties.get("magmom", []))
+    if magnetic:
+        # spglib only sees the spins if they are part of the species
+        structure = CollinearMagneticStructureAnalyzer(
+            structure, make_primitive=False, round_magmoms=True
+        ).get_structure_with_spin()
     sga = SpacegroupAnalyzer(structure, symprec=symprec)
-    return sga.get_primitive_standard_structure()
+    primitive = sga.get_primitive_standard_structure()
+    if magnetic:
+        primitive = CollinearMagneticStructureAnalyzer(
+            primitive, make_primitive=False
+        ).structure
+    return primitive
 
 
 @job

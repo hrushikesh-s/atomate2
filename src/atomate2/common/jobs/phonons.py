@@ -5,7 +5,6 @@ from __future__ import annotations
 import contextlib
 import copy
 import logging
-import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -25,6 +24,7 @@ from phonopy import Phonopy
 from phonopy.interface.symfc import SymfcFCSolver
 from phonopy.phonon.band_structure import get_band_qpoints_and_path_connections
 from phonopy.structure.atoms import PhonopyAtoms
+from pymatgen.analysis.magnetism import CollinearMagneticStructureAnalyzer
 from pymatgen.core import Structure
 from pymatgen.io.phonopy import (
     get_ph_bs_symm_line,
@@ -355,18 +355,15 @@ def _generate_phonon_object(
     -------
     Phonopy object.
     """
-    if "magmom" in structure.site_properties and verbose:
-        warnings.warn(
-            "Initial magnetic moments will not be considered for the determination "
-            "of the symmetry of the structure and thus will be removed now.",
-            stacklevel=2,
-        )
-
-    cell = get_phonopy_structure(
-        structure.copy().remove_site_property(property_name="magmom")
-        if "magmom" in structure.site_properties
-        else structure.copy()
-    )
+    if any(structure.site_properties.get("magmom", [])):
+        if verbose:
+            logger.info("The magnetic moments are used to find the symmetry.")
+        # round the moments, so that small differences between equivalent sites
+        # in a DFT output do not lower the magnetic symmetry
+        structure = CollinearMagneticStructureAnalyzer(
+            structure, make_primitive=False, round_magmoms=True
+        ).structure
+    cell = get_phonopy_structure(structure)
     factor = get_factor(code)
 
     # a bit of code repetition here as I currently
@@ -378,7 +375,7 @@ def _generate_phonon_object(
     )
 
     # TARP: THIS IS BAD! Including for discussions sake
-    if cell.magnetic_moments is not None and primitive_matrix == "auto":
+    if cell.magnetic_moments is not None and isinstance(primitive_matrix, str):
         if np.any(cell.magnetic_moments != 0.0):
             raise ValueError(
                 "For materials with magnetic moments, "

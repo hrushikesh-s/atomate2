@@ -95,14 +95,24 @@ _NBODY = {3: [2, 3], 4: [2, 3, 3]}
 
 
 def _get_pheasy_command(
-    supercell_matrix: np.ndarray, symprec: float, max_order: int
+    supercell_matrix: np.ndarray,
+    symprec: float,
+    max_order: int,
+    magmoms: Sequence[float] | None = None,
 ) -> str:
-    """Return the pheasy command with the options shared by all its steps."""
+    """Return the pheasy command with the options shared by all its steps.
+
+    With nonzero magmoms, the collinear magnetic moments of the atoms in POSCAR,
+    pheasy uses the magnetic symmetry.
+    """
     dim = " ".join(str(int(supercell_matrix[i][i])) for i in range(3))
-    return (
+    command = (
         f"{SETTINGS.PHEASY_CMD} --scell SPOSCAR --dim {dim} -w {max_order} "
         f"--symprec {float(symprec)}"
     )
+    if magmoms is not None and np.any(magmoms):
+        command += " --is_magnetic --magmom " + " ".join(f"{m:g}" for m in magmoms)
+    return command
 
 
 def _get_anharmonic_cluster_options(
@@ -165,7 +175,9 @@ def _get_num_free_fcs(
         Number of free second-order force constants, and of free force constants
         of all orders up to max_order.
     """
-    base = _get_pheasy_command(np.eye(3), symprec, max_order)
+    base = _get_pheasy_command(
+        np.eye(3), symprec, max_order, supercell.magnetic_moments
+    )
     clusters = (
         "--nbody 2"
         if max_order == 2
@@ -360,6 +372,7 @@ def _run_harmonic_fit(
     work_dir: Path | None = None,
     rasr: str | None = "BHH",
     dipole: bool = False,
+    magmoms: Sequence[float] | None = None,
 ) -> None:
     """
     Fit the second-order force constants with pheasy.
@@ -390,8 +403,10 @@ def _run_harmonic_fit(
         Add the dipole-dipole term to the rasr conditions (pheasy --nac 3).
         Ignored if rasr is None. pheasy reads the dielectric tensor and the Born
         charges from born.fmt in work_dir.
+    magmoms: Sequence[float] or None
+        Collinear magnetic moments of the atoms in POSCAR.
     """
-    base = _get_pheasy_command(supercell_matrix, symprec, 2)
+    base = _get_pheasy_command(supercell_matrix, symprec, 2, magmoms)
     rules = ""
     if rasr is not None:
         rules = f" --rasr {rasr}" + (" --nac 3" if dipole else "")
@@ -521,6 +536,7 @@ def _fit_harmonic_force_constants(
             work_dir=work_dir,
             rasr=rasr,
             dipole=with_dipole,
+            magmoms=phonon.unitcell.magnetic_moments,
         )
         return _force_fit_errors(work_dir / fc_name, phonon, disps, forces)
 
@@ -582,6 +598,7 @@ def _run_anharmonic_fit(
     anhar_alpha_min: int,
     work_dir: Path,
     random_seed: int | None = 103,
+    magmoms: Sequence[float] | None = None,
 ) -> None:
     """
     Fit the anharmonic force constants with pheasy using LASSO.
@@ -619,8 +636,10 @@ def _run_anharmonic_fit(
         Seed for the random coordinate descent in pheasy's LASSO fit. Without
         it, the cross-validated penalty and the fitted force constants change
         from run to run on the same forces.
+    magmoms: Sequence[float] | None
+        Collinear magnetic moments of the atoms in POSCAR.
     """
-    base = _get_pheasy_command(supercell_matrix, symprec, anhar_max_order)
+    base = _get_pheasy_command(supercell_matrix, symprec, anhar_max_order, magmoms)
     clusters = _get_anharmonic_cluster_options(anhar_max_order, fcs_cutoff_radius)
     fix_fc2 = "--fix_fc2 --fc2_fmt PHONOPY " if method == "cocktail" else ""
     log_file = _DEFAULT_FILE_PATHS["anharmonic_fit_log"]
@@ -1112,6 +1131,7 @@ def generate_frequencies_eigenvectors(
                 anhar_alpha_min=anhar_alpha_min,
                 work_dir=work_dir,
                 random_seed=random_seed,
+                magmoms=phonon.unitcell.magnetic_moments,
             )
 
         # End of anharmonic fit section
