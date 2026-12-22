@@ -147,7 +147,7 @@ class BasePhononMaker(Maker, ABC):
         of all static structure evaluations.
         Note: socket=True is not supported for BaseVaspMaker.
     verbose: bool
-        If True, the displacement job warns that the initial magnetic moments
+        If True, the displacement job warns if the initial magnetic moments
         are removed from the structure.
     """
 
@@ -268,7 +268,9 @@ class BasePhononMaker(Maker, ABC):
         if self.use_symmetrized_structure == "primitive":
             # These structures are compatible with many
             # of the kpath algorithms that are used for Materials Project
-            prim_job = structure_to_primitive(structure, self.symprec)
+            prim_job = structure_to_primitive(
+                structure, self.symprec, keep_magmoms=self.kpath_scheme != "seekpath"
+            )
             jobs.append(prim_job)
             structure = prim_job.output
         elif self.use_symmetrized_structure == "conventional":

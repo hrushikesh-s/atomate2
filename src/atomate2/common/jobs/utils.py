@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import numpy as np
 from jobflow import Response, job
-from pymatgen.analysis.magnetism import CollinearMagneticStructureAnalyzer
+from pymatgen.electronic_structure.core import Magmom
 from pymatgen.symmetry.analyzer import SpacegroupAnalyzer
 
 from atomate2 import SETTINGS
@@ -16,9 +17,67 @@ if TYPE_CHECKING:
     from pymatgen.core import Structure
 
 
+def get_collinear_magmoms(structure: Structure) -> list[float]:
+    """
+    Get the collinear magnetic moments, with equal values on equivalent sites.
+
+    DFT moments differ a little between equivalent sites, which would lower the
+    symmetry. Moments are sorted by size, and neighbors that differ by at most 0.05 muB
+    form a group. All moments of a group get its mean size, or zero if it is below
+    0.1 muB. All moments are zero if the structure has none, or if any moment is a
+    vector that is not along z.
+
+    Parameters
+    ----------
+    structure: Structure object
+        structure with the moments in the magmom site property
+
+    Returns
+    -------
+    list of float
+    """
+    vectors = np.array(
+        [
+            Magmom(0 if magmom is None else magmom).get_moment()
+            for magmom in structure.site_properties.get("magmom", [0] * len(structure))
+        ]
+    )
+    if np.any(vectors[:, :2]):
+        return [0.0] * len(structure)
+    moments = vectors[:, 2]
+    sizes = np.abs(moments).round(2)
+    order = np.argsort(sizes)
+    for group in np.split(order, np.flatnonzero(np.diff(sizes[order]) > 0.055) + 1):
+        sizes[group] = sizes[group].mean().round(2)
+    sizes[sizes < 0.1] = 0
+    return (np.sign(moments) * sizes + 0.0).tolist()
+
+
+def add_spins(structure: Structure) -> Structure:
+    """
+    Add nonzero collinear magnetic moments to the species as spins.
+
+    The space group from pymatgen only depends on the moments if they are part of the
+    species.
+
+    Parameters
+    ----------
+    structure: Structure object
+        structure with the moments in the magmom site property
+
+    Returns
+    -------
+    .Structure
+    """
+    magmoms = get_collinear_magmoms(structure)
+    return structure.copy().add_spin_by_site(magmoms) if any(magmoms) else structure
+
+
 @job
 def structure_to_primitive(
-    structure: Structure, symprec: float = SETTINGS.SYMPREC
+    structure: Structure,
+    symprec: float = SETTINGS.SYMPREC,
+    keep_magmoms: bool = False,
 ) -> Structure:
     """
     Job that creates a standard primitive structure.
@@ -29,23 +88,22 @@ def structure_to_primitive(
         input structure that will be transformed
     symprec: float
         precision to determine symmetry
+    keep_magmoms: bool
+        if True, the symmetry includes the collinear magnetic moments, and the
+        primitive structure keeps them
 
     Returns
     -------
     .Structure
     """
-    magnetic = any(structure.site_properties.get("magmom", []))
+    magnetic = keep_magmoms and any(get_collinear_magmoms(structure))
     if magnetic:
-        # spglib only sees the spins if they are part of the species
-        structure = CollinearMagneticStructureAnalyzer(
-            structure, make_primitive=False, round_magmoms=True
-        ).get_structure_with_spin()
+        structure = add_spins(structure)
     sga = SpacegroupAnalyzer(structure, symprec=symprec)
     primitive = sga.get_primitive_standard_structure()
     if magnetic:
-        primitive = CollinearMagneticStructureAnalyzer(
-            primitive, make_primitive=False
-        ).structure
+        magmoms = [site.specie.spin for site in primitive]
+        primitive.remove_spin().add_site_property("magmom", magmoms)
     return primitive
 
 

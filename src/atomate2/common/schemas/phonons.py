@@ -33,6 +33,7 @@ from pymatgen.symmetry.kpath import KPathSeek
 from ruamel.yaml import YAML
 
 from atomate2.aims.utils.units import omegaToTHz
+from atomate2.common.jobs.utils import add_spins
 
 logger = logging.getLogger(__name__)
 
@@ -815,6 +816,7 @@ class PhononBSDOSDoc(StructureMetadata, extra="allow"):  # type: ignore[call-arg
             additional parameters that can be passed to this method as a dict
         """
         valid_schemes = {"setyawan_curtarolo", "latimer_munro", "hinuma", "seekpath"}
+        structure = add_spins(structure)
         if kpath_scheme in (valid_schemes - {"seekpath"}):
             high_symm_kpath = HighSymmKpath(
                 structure, path_type=kpath_scheme, symprec=symprec, **kpath_kwargs

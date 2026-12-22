@@ -313,8 +313,13 @@ dynamical matrix based on BORN charges can be performed. Finally, phonon densiti
 phonon band structures and thermodynamic properties are computed.
 
 ```{warning}
-The current implementation of the workflow does not consider the initial magnetic moments
-for the determination of the symmetry of the structure; therefore, they are removed from the structure.
+By default, the workflow removes the magnetic moments from the structure. The symmetry then ignores
+them, and the displaced supercells start from the default `MAGMOM` values. To keep collinear moments,
+set `use_symmetrized_structure="primitive"` and a `kpath_scheme` other than `"seekpath"`, and give the
+input structure a `magmom` site property. Without it, the moments from the relaxation are used. Moments
+below 0.1 μB count as zero. If the relaxation changes the magnetic order, start again from the relaxed
+structure, since the band path can be wrong otherwise. The hiPhive fit does not use the moments for the
+symmetry.
 ```
 
 ```{note}
@@ -367,11 +372,12 @@ The `pheasy` extra, `pip install "atomate2[pheasy]"`, installs phonopy.
 The pheasy package is not in the extra, since PyPI does not accept git URLs in extras.
 Install it from git, at the commit atomate2 is tested with:
 ```
-pip install "pheasy @ git+https://gitlab.com/hpsahasrabuddhe/pheasy.git@4c054baf2abf06a7e002f492004bea3686475222"
+pip install "pheasy @ git+https://gitlab.com/hpsahasrabuddhe/pheasy.git@b9146593392b0e835704df10e8747b5a3daa5a66"
 ```
 From a clone of atomate2, `pip install ".[pheasy]" --group pheasy` installs the extra and pheasy in one step. This needs pip 25.1 or newer.
 The pheasy release on PyPI lacks options this workflow uses, so do not install it with `pip install pheasy`.
 The workflows run pheasy with the command in the `PHEASY_CMD` setting, `pheasy` by default.
+If the magnetic moments are kept (see the warning in the phonon section), pheasy fits the force constants with the magnetic symmetry (`--is_magnetic --magmom`).
 By design, these workflows have the same basic structure as the harmonic forcefield workflows and use [Phonopy](https://doi.org/10.7566/JPSJ.92.012001) in part to compute the phonon spectrum.
 To use `Pheasy` in the previous example, we would replace the import string to `from atomate2.vasp.flows.pheasy import PhononMaker`.
 This workflow was used to build the [Materials Project's Harmonic Phonon Database](https://next-gen.materialsproject.org/materials?has_props=phonon), described in [this preprint](https://chemrxiv.org/doi/full/10.26434/chemrxiv.15004632/v1).

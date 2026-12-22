@@ -11,7 +11,7 @@ from jobflow import JobStore
 from jobflow.settings import JobflowSettings
 from maggma.stores import MemoryStore
 from monty.serialization import loadfn
-from pymatgen.core import Structure
+from pymatgen.core import Lattice, Structure
 
 from atomate2.utils.log import initialize_logger
 
@@ -100,6 +100,25 @@ def log_to_stdout_auto_use():
 @pytest.fixture
 def si_structure(test_dir):
     return Structure.from_file(test_dir / "structures" / "Si.cif")
+
+
+@pytest.fixture
+def afm_nio_structure():
+    """NiO in a 64-atom cubic cell with AFM-II order (Ni moments alternate on (111))."""
+    nio = Structure.from_spacegroup(
+        "Fm-3m", Lattice.cubic(4.177), ["Ni", "O"], [[0, 0, 0], [0.5, 0, 0]]
+    )
+    nio.make_supercell(2)
+    nio.add_site_property(
+        "magmom",
+        [
+            1.7 * (-1) ** round(sum(site.coords) / 4.177)
+            if site.specie.symbol == "Ni"
+            else 0
+            for site in nio
+        ],
+    )
+    return nio
 
 
 @pytest.fixture

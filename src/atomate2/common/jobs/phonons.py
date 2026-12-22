@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import logging
+import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -24,7 +25,6 @@ from phonopy import Phonopy
 from phonopy.interface.symfc import SymfcFCSolver
 from phonopy.phonon.band_structure import get_band_qpoints_and_path_connections
 from phonopy.structure.atoms import PhonopyAtoms
-from pymatgen.analysis.magnetism import CollinearMagneticStructureAnalyzer
 from pymatgen.core import Structure
 from pymatgen.io.phonopy import (
     get_ph_bs_symm_line,
@@ -39,6 +39,7 @@ from pymatgen.phonon.plotter import PhononBSPlotter, PhononDosPlotter
 from pymatgen.symmetry.bandstructure import HighSymmKpath
 from pymatgen.symmetry.kpath import KPathSeek
 
+from atomate2.common.jobs.utils import add_spins, get_collinear_magmoms
 from atomate2.common.schemas.phonons import PhononBSDOSDoc as Atomate2PhononBSDOSDoc
 from atomate2.common.schemas.phonons import (
     _get_thermal_displacement_data,
@@ -169,6 +170,7 @@ def _get_kpath(
         additional parameters that can be passed to this method as a dict
     """
     valid_schemes = {"setyawan_curtarolo", "latimer_munro", "hinuma", "seekpath"}
+    structure = add_spins(structure)
     if kpath_scheme in (valid_schemes - {"seekpath"}):
         high_symm_kpath = HighSymmKpath(
             structure, path_type=kpath_scheme, symprec=symprec, **kpath_kwargs
@@ -317,6 +319,38 @@ def get_supercell_size(
     )
 
 
+def _set_magnetic_moments(
+    structure: Structure,
+    use_symmetrized_structure: str | None,
+    kpath_scheme: str,
+    verbose: bool = False,
+) -> Structure:
+    """Keep the collinear magnetic moments of a structure, or remove them.
+
+    The moments are only kept if use_symmetrized_structure is 'primitive' and
+    kpath_scheme is not seekpath. See get_collinear_magmoms for how they are rounded.
+    """
+    if "magmom" not in structure.site_properties:
+        return structure
+    magmoms = get_collinear_magmoms(structure)
+    if (
+        use_symmetrized_structure == "primitive"
+        and kpath_scheme != "seekpath"
+        and any(magmoms)
+    ):
+        return structure.copy().add_site_property("magmom", magmoms)
+    if verbose:
+        warnings.warn(
+            "Initial magnetic moments will not be considered for the determination "
+            "of the symmetry of the structure and thus will be removed now. Only "
+            "collinear moments of at least 0.1 muB are used, and only if "
+            "use_symmetrized_structure is 'primitive' and kpath_scheme is not "
+            "seekpath.",
+            stacklevel=3,
+        )
+    return structure.copy().remove_site_property(property_name="magmom")
+
+
 def _generate_phonon_object(
     structure: Structure,
     supercell_matrix: np.array,
@@ -355,17 +389,6 @@ def _generate_phonon_object(
     -------
     Phonopy object.
     """
-    if any(structure.site_properties.get("magmom", [])):
-        if verbose:
-            logger.info("The magnetic moments are used to find the symmetry.")
-        # round the moments, so that small differences between equivalent sites
-        # in a DFT output do not lower the magnetic symmetry
-        structure = CollinearMagneticStructureAnalyzer(
-            structure, make_primitive=False, round_magmoms=True
-        ).structure
-    cell = get_phonopy_structure(structure)
-    factor = get_factor(code)
-
     # a bit of code repetition here as I currently
     # do not see how to pass the phonopy object?
     primitive_matrix: np.ndarray | str = (
@@ -374,14 +397,11 @@ def _generate_phonon_object(
         else "auto"
     )
 
-    # TARP: THIS IS BAD! Including for discussions sake
-    if cell.magnetic_moments is not None and isinstance(primitive_matrix, str):
-        if np.any(cell.magnetic_moments != 0.0):
-            raise ValueError(
-                "For materials with magnetic moments, "
-                "use_symmetrized_structure must be 'primitive'"
-            )
-        cell.magnetic_moments = None
+    structure = _set_magnetic_moments(
+        structure, use_symmetrized_structure, kpath_scheme, verbose=verbose
+    )
+    cell = get_phonopy_structure(structure)
+    factor = get_factor(code)
 
     phonon = Phonopy(
         cell,
@@ -516,9 +536,9 @@ def generate_frequencies_eigenvectors(
         )
     if phonon_doc_schema == "atomate2":
         return Atomate2PhononBSDOSDoc.from_forces_born(
-            structure=structure.copy().remove_site_property(property_name="magmom")
-            if "magmom" in structure.site_properties
-            else structure,
+            structure=_set_magnetic_moments(
+                structure, use_symmetrized_structure, kpath_scheme
+            ),
             supercell_matrix=supercell_matrix,
             displacement=displacement,
             sym_reduce=sym_reduce,

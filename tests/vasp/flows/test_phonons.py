@@ -865,3 +865,13 @@ def test_phonon_wf_vasp_thermal_properties_warning(si_structure: Structure):
         warnings.simplefilter("always")
         PhononMaker(phonon_doc_schema="emmet").make(si_structure)
     assert not any("q-point mesh" in str(w.message) for w in caught)
+
+
+@pytest.mark.parametrize(
+    ("kpath_scheme", "keep"), [("setyawan_curtarolo", True), ("seekpath", False)]
+)
+def test_phonon_maker_keep_magmoms(si_structure: Structure, kpath_scheme, keep):
+    flow = PhononMaker(
+        use_symmetrized_structure="primitive", kpath_scheme=kpath_scheme
+    ).make(si_structure)
+    assert flow.jobs[0].function_kwargs["keep_magmoms"] is keep

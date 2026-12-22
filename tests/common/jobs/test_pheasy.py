@@ -8,6 +8,7 @@ import math
 import subprocess
 import warnings
 from pathlib import Path
+from unittest.mock import Mock
 
 import h5py
 import numpy as np
@@ -17,8 +18,10 @@ from ase.calculators.emt import EMT
 from jobflow import run_locally
 from phonopy.file_IO import parse_FORCE_CONSTANTS, write_FORCE_CONSTANTS
 from phonopy.harmonic.force_constants import full_fc_to_compact_fc
+from phonopy.interface.vasp import write_vasp
 from pymatgen.core import Lattice, Structure
 from pymatgen.io.ase import AseAtomsAdaptor
+from pymatgen.io.phonopy import get_pmg_structure
 
 import atomate2.common.jobs.pheasy as pheasy_jobs
 from atomate2.common.jobs.pheasy import (
@@ -27,11 +30,13 @@ from atomate2.common.jobs.pheasy import (
     _force_fit_errors,
     _get_num_anharmonic_supercells,
     _get_num_free_fcs,
+    _get_pheasy_command,
     _run_harmonic_fit,
     generate_frequencies_eigenvectors,
     generate_phonon_displacements,
 )
 from atomate2.common.jobs.phonons import _generate_phonon_object
+from atomate2.common.jobs.utils import structure_to_primitive
 
 # fcs_cutoff_radius in Bohr. 8 Bohr (4.2 A) covers the first two neighbour
 # shells of fcc Cu (2.55 and 3.61 A) and stays inside the 10.8 A supercell.
@@ -228,6 +233,15 @@ def test_get_num_anharmonic_supercells(monkeypatch):
         _get_num_anharmonic_supercells(num_disp_anhar=0, **kwargs)
 
 
+def test_get_pheasy_command_magnetic():
+    dim = np.eye(3) * 2
+    command = _get_pheasy_command(dim, 1e-4, 2, [-1.7, 1.7, 0, 0])
+    assert command.endswith("--is_magnetic --magmom -1.7 1.7 0 0")
+    # zero moments, or none, give the nonmagnetic command
+    for magmoms in ([0, 0, 0, 0], None):
+        assert "--is_magnetic" not in _get_pheasy_command(dim, 1e-4, 2, magmoms)
+
+
 def test_run_harmonic_fit(monkeypatch):
     """The pheasy commands of the harmonic fit."""
     calls = []
@@ -336,7 +350,7 @@ def test_fit_harmonic_force_constants_fallback(
     monkeypatch.setattr(pheasy_jobs, "_force_fit_errors", fake_errors)
 
     kept = _fit_harmonic_force_constants(
-        phonon=None,
+        phonon=Mock(),
         supercell_matrix=np.eye(3, dtype=int),
         symprec=1e-3,
         num_har=5,
@@ -393,7 +407,7 @@ def test_fit_harmonic_force_constants_dipole_order(
     monkeypatch.setattr(pheasy_jobs, "_force_fit_errors", fake_errors)
 
     kept = _fit_harmonic_force_constants(
-        phonon=None,
+        phonon=Mock(),
         supercell_matrix=np.eye(3, dtype=int),
         symprec=1e-3,
         num_har=5,
@@ -645,3 +659,102 @@ def test_anharmonic_fit_fourth_order(tmp_dir):
     # force constants in eV/A^3 and eV/A^4
     assert _max_abs_fc(fit_dir / "fc3.hdf5", "fc3") == pytest.approx(4.601, rel=0.02)
     assert _max_abs_fc(fit_dir / "fc4.hdf5", "fc4") == pytest.approx(48.92, rel=0.05)
+
+
+def test_harmonic_fit_magnetic(tmp_dir):
+    """The harmonic fit uses the magnetic symmetry.
+
+    The cell of ferrimagnetic Mn3Pt is cubic, but its moments are tetragonal. The
+    model forces depend on the spins, so a fit with the cubic symmetry fails.
+    """
+    structure = Structure(
+        Lattice.cubic(3.83),
+        ["Mn", "Mn", "Mn", "Pt"],
+        [[0.5, 0.5, 0], [0.5, 0, 0.5], [0, 0.5, 0.5], [0, 0, 0]],
+        site_properties={"magmom": [-3, 3, 3, 0]},
+    )
+    kwargs = {
+        **COMMON_KWARGS,
+        "supercell_matrix": np.eye(3) * 2,
+        "use_symmetrized_structure": "primitive",
+        "kpath_scheme": "setyawan_curtarolo",
+    }
+    phonon = _generate_phonon_object(structure, **kwargs)
+
+    # springs between neighbours, stiffer for Mn atoms of opposite spin
+    supercell = get_pmg_structure(phonon.supercell)
+    spins = np.sign(phonon.supercell.magnetic_moments)
+    fc = np.zeros((32, 32, 3, 3))
+    for i, neighbors in enumerate(supercell.get_all_neighbors(3)):
+        for site in neighbors:
+            bond = (site.coords - supercell[i].coords) / site.nn_distance
+            spring = (2 - spins[i] * spins[site.index]) * np.outer(bond, bond)
+            fc[i, site.index] -= spring
+            fc[i, i] += spring
+    disps = np.zeros((len(phonon.displacements), 32, 3))
+    for disp, (atom, *vector) in zip(disps, phonon.displacements, strict=True):
+        disp[int(atom)] = vector
+    forces = -np.einsum("ijab,njb->nia", fc, disps)
+
+    write_vasp("POSCAR", phonon.unitcell)
+    write_vasp("SPOSCAR", phonon.supercell)
+    np.save("disp_matrix.npy", disps)
+    np.save("force_matrix.npy", forces)
+    _fit_harmonic_force_constants(
+        phonon=phonon,
+        supercell_matrix=np.eye(3) * 2,
+        symprec=1e-3,
+        num_har=len(disps),
+        use_lasso=False,
+        random_seed=None,
+        disps=disps,
+        forces=forces,
+    )
+    assert np.allclose(parse_FORCE_CONSTANTS("FORCE_CONSTANTS"), fc, atol=1e-4)
+    # the cubic symmetry would leave 31 free force constants
+    assert _get_num_free_fcs(phonon.supercell, 1e-3)[0] == 79
+
+
+def test_anharmonic_fit_magnetic(tmp_dir, monkeypatch, afm_nio_structure):
+    """All pheasy commands of the anharmonic fit get the magnetic moments."""
+    structure = structure_to_primitive.original(
+        afm_nio_structure, 0.01, keep_magmoms=True
+    )
+    kwargs = {
+        **COMMON_KWARGS,
+        "supercell_matrix": np.eye(3) * 2,
+        "use_symmetrized_structure": "primitive",
+        "kpath_scheme": "setyawan_curtarolo",
+        "cal_anhar_fcs": True,
+        "fcs_cutoff_radius": FCS_CUTOFF_RADIUS,
+    }
+    displacements = generate_phonon_displacements.original(
+        structure=structure,
+        num_displaced_supercells=0,
+        displacement_anhar=0.03,
+        num_disp_anhar=1,
+        **kwargs,
+    )
+
+    def fake_harmonic_fit(**_kwargs):
+        write_FORCE_CONSTANTS(np.einsum("ij,ab->ijab", np.eye(32), np.eye(3)))
+
+    calls = []
+    monkeypatch.setattr(pheasy_jobs, "_fit_harmonic_force_constants", fake_harmonic_fit)
+    monkeypatch.setattr(pheasy_jobs, "_check_lasso_alpha", lambda *_: None)
+    monkeypatch.setattr(
+        pheasy_jobs.subprocess, "run", lambda args, **_: calls.append(" ".join(args))
+    )
+    generate_frequencies_eigenvectors.original(
+        structure=structure,
+        displacement_data={
+            "forces": np.zeros((len(displacements), 32, 3)),
+            "displaced_structures": displacements,
+            "dirs": None,
+            "uuids": None,
+        },
+        **FIT_KWARGS,
+        **kwargs,
+    )
+    assert len(calls) == 4
+    assert all("--is_magnetic --magmom -1.7 1.7 0 0" in call for call in calls)

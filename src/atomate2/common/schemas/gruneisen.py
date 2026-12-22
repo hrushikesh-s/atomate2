@@ -206,7 +206,9 @@ class GruneisenParameterDocument(StructureMetadata):
         )
         # get phonon band structure
         kpath_dict, kpath_concrete = _get_kpath(
-            structure=structure, kpath_scheme=kpath_scheme, symprec=symprec
+            structure=get_pmg_structure(ground.primitive),
+            kpath_scheme=kpath_scheme,
+            symprec=symprec,
         )
         qpoints, _connections = get_band_qpoints_and_path_connections(
             kpath_concrete,
