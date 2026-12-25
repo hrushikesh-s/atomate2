@@ -2,19 +2,16 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 import numpy as np
 from jobflow import Response, job
+from pymatgen.core import Structure
 from pymatgen.electronic_structure.core import Magmom
 from pymatgen.symmetry.analyzer import SpacegroupAnalyzer
+from scipy.linalg import sqrtm
 
 from atomate2 import SETTINGS
 from atomate2.common.files import delete_files
 from atomate2.utils.path import strip_hostname
-
-if TYPE_CHECKING:
-    from pymatgen.core import Structure
 
 
 def get_collinear_magmoms(structure: Structure) -> list[float]:
@@ -73,6 +70,48 @@ def add_spins(structure: Structure) -> Structure:
     return structure.copy().add_spin_by_site(magmoms) if any(magmoms) else structure
 
 
+def symmetrize_magnetic_structure(structure: Structure, symprec: float) -> Structure:
+    """
+    Move the atoms and the lattice onto the magnetic space group.
+
+    The symmetry includes the operations that swap up and down moments. Positions and
+    lattice are averaged over all operations found at symprec.
+
+    Parameters
+    ----------
+    structure: Structure object
+        structure with collinear moments in the magmom site property
+    symprec: float
+        precision to determine symmetry
+
+    Returns
+    -------
+    .Structure
+    """
+    # the default angle_tolerance of 5 degrees would also remove real distortions
+    sga = SpacegroupAnalyzer(structure, symprec=symprec, angle_tolerance=-1)
+    operations = sga.get_symmetry_operations()
+    coords = structure.frac_coords
+
+    # average every atom over the images that the operations put on its site
+    new_coords = np.zeros_like(coords)
+    for operation in operations:
+        images = operation.operate_multi(coords)
+        idx = structure.lattice.get_all_distances(images, coords).argmin(axis=1)
+        new_coords[idx] += images - np.round(images - coords[idx])
+
+    # average the metric tensor and strain the lattice to it without a rotation
+    cart_operations = sga.get_symmetry_operations(cartesian=True)
+    rotations = [operation.rotation_matrix for operation in cart_operations]
+    metric = np.mean([rot.T @ rot for rot in rotations], axis=0)
+    return Structure(
+        structure.lattice.matrix @ sqrtm(metric),
+        structure.species,
+        new_coords / len(operations),
+        site_properties=structure.site_properties,
+    )
+
+
 @job
 def structure_to_primitive(
     structure: Structure,
@@ -90,7 +129,8 @@ def structure_to_primitive(
         precision to determine symmetry
     keep_magmoms: bool
         if True, the symmetry includes the collinear magnetic moments, and the
-        primitive structure keeps them
+        primitive structure keeps them. Its atoms and lattice are moved onto the
+        magnetic space group.
 
     Returns
     -------
@@ -104,6 +144,7 @@ def structure_to_primitive(
     if magnetic:
         magmoms = [site.specie.spin for site in primitive]
         primitive.remove_spin().add_site_property("magmom", magmoms)
+        primitive = symmetrize_magnetic_structure(primitive, symprec)
     return primitive
 
 

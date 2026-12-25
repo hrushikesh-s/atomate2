@@ -317,9 +317,10 @@ By default, the workflow removes the magnetic moments from the structure. The sy
 them, and the displaced supercells start from the default `MAGMOM` values. To keep collinear moments,
 set `use_symmetrized_structure="primitive"` and a `kpath_scheme` other than `"seekpath"`, and give the
 input structure a `magmom` site property. Without it, the moments from the relaxation are used. Moments
-below 0.1 μB count as zero. If the relaxation changes the magnetic order, start again from the relaxed
-structure, since the band path can be wrong otherwise. The hiPhive fit does not use the moments for the
-symmetry.
+below 0.1 μB count as zero. If the input has moments, its atoms and lattice are moved onto the magnetic
+space group before the relaxation. This group includes the operations that swap up and down moments. If
+the relaxation changes the magnetic order, start again from the relaxed structure, since the band path
+can be wrong otherwise. The hiPhive fit does not use the moments for the symmetry.
 ```
 
 ```{note}

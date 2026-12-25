@@ -70,6 +70,25 @@ def test_structure_to_primitive_magnetic(afm_nio_structure):
         assert "magmom" not in primitive.site_properties
 
 
+def test_structure_to_primitive_magnetic_symmetry():
+    from pymatgen.symmetry.analyzer import SpacegroupAnalyzer
+
+    # antiferromagnetic MnF2, half of its 16 operations swap up and down moments
+    # the cell is sheared and one F atom is moved, both by about 1e-5 Angstrom
+    structure = Structure.from_spacegroup(
+        "P4_2/mnm",
+        Lattice.from_parameters(4.87, 4.87, 3.31, 90, 90, 90.0001),
+        ["Mn", "F"],
+        [[0, 0, 0], [0.305, 0.305, 0]],
+    )
+    structure.add_site_property("magmom", [4.6, -4.6, 0, 0, 0, 0])
+    structure.translate_sites(2, [1e-5, 0, 0], frac_coords=False)
+
+    primitive = structure_to_primitive.original(structure, 1e-3, keep_magmoms=True)
+    sga = SpacegroupAnalyzer(primitive, symprec=1e-7, angle_tolerance=-1)
+    assert len(sga.get_symmetry_operations()) == 16
+
+
 def test_structure_to_conventional(si_structure):
     job = structure_to_conventional(si_structure)
 
