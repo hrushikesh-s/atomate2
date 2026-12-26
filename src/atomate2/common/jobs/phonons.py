@@ -737,6 +737,8 @@ def run_phonon_displacements(
     prev_dir_argname: str | None = None,
     socket: bool = False,
     store_displaced_structures: bool = False,
+    initial_structure: Structure | None = None,
+    prev_structure: Structure | None = None,
 ) -> Flow:
     """
     Run phonon displacements.
@@ -769,7 +771,28 @@ def run_phonon_displacements(
         Note: socket=True is not supported for BaseVaspMaker.
     store_displaced_structures : bool = False
         Whether to also save the displaced structures.
+    initial_structure: Structure or None
+        Input structure of the workflow. With a VASP maker, the job warns if it has
+        magnetic moments and prev_structure has none.
+    prev_structure: Structure or None
+        Output structure of the run in prev_dir.
     """
+    if (
+        isinstance(phonon_maker, BaseVaspMaker)
+        and initial_structure is not None
+        and prev_structure is not None
+        and any(get_collinear_magmoms(initial_structure))
+        # same limit as for auto_ispin in pymatgen. A run with ISPIN = 1 has no magmom.
+        and np.all(np.abs(prev_structure.site_properties.get("magmom", 0)) <= 0.02)
+    ):
+        warnings.warn(
+            "The input structure has magnetic moments, but the last run before the "
+            "displaced supercells has none above 0.02 muB. With auto_ispin=True (the "
+            "default), the supercells run without spin polarization. If the material "
+            "should be magnetic, check the moments in the relaxation.",
+            stacklevel=2,
+        )
+
     phonon_jobs = []
     save_props = {"displacement_number", "forces", "uuids", "dirs"}
     if store_displaced_structures:

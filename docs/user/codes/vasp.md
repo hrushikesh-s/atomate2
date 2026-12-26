@@ -320,7 +320,9 @@ input structure a `magmom` site property. Without it, the moments from the relax
 below 0.1 μB count as zero. If the input has moments, its atoms and lattice are moved onto the magnetic
 space group before the relaxation. This group includes the operations that swap up and down moments. If
 the relaxation changes the magnetic order, start again from the relaxed structure, since the band path
-can be wrong otherwise. The hiPhive fit does not use the moments for the symmetry.
+can be wrong otherwise. If the input has moments but the last run before the displaced supercells has
+none above 0.02 μB, the workflow warns that the supercells run without spin polarization. The hiPhive
+fit does not use the moments for the symmetry.
 ```
 
 ```{note}

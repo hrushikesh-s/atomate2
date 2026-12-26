@@ -258,3 +258,35 @@ def test_get_displacements_warns_magmom(clean_dir, si_structure, verbose):
         warnings.simplefilter("always")
         run_locally(job, create_folders=True, ensure_success=True)
     assert any("magnetic moments" in str(w.message) for w in caught) == verbose
+
+
+@pytest.mark.parametrize(
+    ("initial", "previous", "warns"),
+    [
+        ([1, -1], [0.01, -0.01], True),
+        ([1, -1], None, True),  # a run with ISPIN = 1 has no moments
+        ([1, -1], [0.03, 0], False),  # one site above 0.02 is enough
+        (None, None, False),
+    ],
+)
+def test_run_phonon_displacements_warns_lost_magmoms(
+    si_structure, initial, previous, warns
+):
+    from atomate2.common.jobs.phonons import run_phonon_displacements
+    from atomate2.vasp.jobs.phonons import PhononDisplacementMaker
+
+    initial_structure, prev_structure = (
+        si_structure.copy(site_properties={"magmom": magmoms} if magmoms else {})
+        for magmoms in (initial, previous)
+    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        run_phonon_displacements.original(
+            displacements=[si_structure],
+            structure=prev_structure,
+            supercell_matrix=np.eye(3),
+            phonon_maker=PhononDisplacementMaker(),
+            initial_structure=initial_structure,
+            prev_structure=prev_structure,
+        )
+    assert any("has none above 0.02 muB" in str(w.message) for w in caught) == warns

@@ -1,4 +1,5 @@
 import warnings
+from importlib import import_module
 
 import numpy as np
 import pytest
@@ -875,3 +876,17 @@ def test_phonon_maker_keep_magmoms(si_structure: Structure, kpath_scheme, keep):
         use_symmetrized_structure="primitive", kpath_scheme=kpath_scheme
     ).make(si_structure)
     assert flow.jobs[0].function_kwargs["keep_magmoms"] is keep
+
+
+@pytest.mark.parametrize("module", ["phonons", "pheasy", "hiphive"])
+@pytest.mark.parametrize("last_run", ["static", "tight relax 2"])
+def test_phonon_maker_prev_structure(si_structure: Structure, module, last_run):
+    """The displacement job gets the output structure of the run in prev_dir."""
+    maker = import_module(f"atomate2.vasp.flows.{module}").PhononMaker()
+    if last_run != "static":
+        maker.static_energy_maker = None
+    jobs = {job.name: job for job, _ in maker.make(si_structure).iterflow()}
+    kwargs = jobs["run_phonon_displacements"].function_kwargs
+    assert kwargs["initial_structure"] == si_structure
+    assert kwargs["prev_structure"] == jobs[last_run].output.structure
+    assert kwargs["prev_dir"] == jobs[last_run].output.dir_name

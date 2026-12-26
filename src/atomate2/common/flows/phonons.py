@@ -261,6 +261,9 @@ class BasePhononMaker(Maker, ABC):
             )
 
         jobs = []
+        initial_structure = structure
+        # output structure of the run in prev_dir
+        prev_structure = None
 
         # TODO: should this be after or before structural optimization as the
         #  optimization could change the symmetry we could add a tutorial and point out
@@ -291,6 +294,7 @@ class BasePhononMaker(Maker, ABC):
             bulk = self.bulk_relax_maker.make(structure, **bulk_kwargs)
             jobs.append(bulk)
             structure = bulk.output.structure
+            prev_structure = structure
             prev_dir = bulk.output.dir_name
             optimization_run_job_dir = bulk.output.dir_name
             optimization_run_uuid = bulk.output.uuid
@@ -320,6 +324,7 @@ class BasePhononMaker(Maker, ABC):
             static_run_job_dir = static_job.output.dir_name
             static_run_uuid = static_job.output.uuid
             prev_dir = static_job.output.dir_name
+            prev_structure = static_job.output.structure
         elif total_dft_energy_per_formula_unit is not None:
             # to make sure that one can reuse results from Doc
             compute_total_energy_job = get_total_energy_per_cell(
@@ -334,7 +339,12 @@ class BasePhononMaker(Maker, ABC):
 
         # perform the phonon displacement calculations
         displacement_calcs = self.run_displacements(
-            displacements, prev_dir, structure, supercell_matrix
+            displacements,
+            prev_dir,
+            structure,
+            supercell_matrix,
+            initial_structure=initial_structure,
+            prev_structure=prev_structure,
         )
         jobs.append(displacement_calcs)
 
@@ -474,6 +484,8 @@ class BasePhononMaker(Maker, ABC):
         prev_dir: str | Path | None,
         structure: Structure,
         supercell_matrix: Matrix3D,
+        initial_structure: Structure | None = None,
+        prev_structure: Structure | None = None,
     ) -> Job | Flow:
         """
         Perform displacement calculations.
@@ -484,6 +496,8 @@ class BasePhononMaker(Maker, ABC):
         prev_dir: str | Path | None
         structure: Structure
         supercell_matrix:  Matrix3D
+        initial_structure: Structure | None
+        prev_structure: Structure | None
 
         Returns
         -------
@@ -497,6 +511,8 @@ class BasePhononMaker(Maker, ABC):
             socket=self.socket,
             prev_dir_argname=self.prev_calc_dir_argname,
             prev_dir=prev_dir,
+            initial_structure=initial_structure,
+            prev_structure=prev_structure,
         )
 
     def get_displacements(

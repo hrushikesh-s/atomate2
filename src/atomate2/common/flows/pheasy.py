@@ -297,6 +297,8 @@ class BasePhononMaker(PurePhonopyMaker, ABC):
         prev_dir: str | Path | None,
         structure: Structure,
         supercell_matrix: Matrix3D,
+        initial_structure: Structure | None = None,
+        prev_structure: Structure | None = None,
     ) -> Job | Flow:
         """
         Perform displacement calculations.
@@ -307,6 +309,8 @@ class BasePhononMaker(PurePhonopyMaker, ABC):
         prev_dir: str | Path | None
         structure: Structure
         supercell_matrix:  Matrix3D
+        initial_structure: Structure | None
+        prev_structure: Structure | None
 
         Returns
         -------
@@ -322,6 +326,8 @@ class BasePhononMaker(PurePhonopyMaker, ABC):
             prev_dir_argname=self.prev_calc_dir_argname,
             prev_dir=prev_dir,
             store_displaced_structures=True,
+            initial_structure=initial_structure,
+            prev_structure=prev_structure,
         )
 
     def get_results(
